@@ -107,10 +107,11 @@ function utc(d){var p=ymd(d);return Date.UTC(p[0],p[1]-1,p[2])/864e5}
 function pidx(d){var p=ymd(d),i=p[0]*12+p[1]-1;return p[2]<25?i-1:i}
 function pstart(i){return Math.floor(i/12)+'/'+pad(i%12+1)+'/25'}
 function pend(i){i++;return Math.floor(i/12)+'/'+pad(i%12+1)+'/24'}
-/* 開いたときに表示する期間: データが期間の終わり(24日)の近くまである、いちばん新しい期間。なければデータ末尾の期間 */
+/* 開いたときに表示する期間: データ中でいちばん新しい日付を含む期間(半年分のCSVでも直近1か月だけ出る)。
+   ただし、その期間に入っているのが10日未満で、1つ前の期間にもデータがあれば、1つ前の期間を出す */
 function defPeriod(){
 var a=rows[0].date,b=rows[rows.length-1].date,lo=pidx(a),hi=pidx(b);
-for(var p=hi;p>=lo;p--){if(utc(b)>=utc(pend(p))-6&&utc(pend(p))>=utc(a))return p}
+if(hi>lo&&utc(b)-utc(pstart(hi))<10)return hi-1;
 return hi}
 
 /* ---- 保存 ---- */
