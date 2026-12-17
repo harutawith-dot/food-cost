@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>食費チェッカー</title>
-<meta name="claude:search" content="銀行の明細CSVを選ぶと、デビット・ATM・ことら送金から食費を自動計算する家計ツール。友人からの受け取りは差し引き、家賃やカード引き落としは除外します。行をタップして食費に入れる・外すを切り替えられます。">
+<meta name="claude:search" content="銀行の明細CSVを選ぶと、デビット・ATM・ことら送金から食費を自動計算する家計ツール。25日から翌月24日までを1か月として集計し、CSVを何度でも追加でき、重複した明細は自動で除外されます。友人からの受け取りは差し引き、家賃やカード引き落としは除外します。行をタップして食費に入れる・外すを切り替えられ、設定はこの端末に保存されます。">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="apple-touch-icon.png">
@@ -28,9 +28,12 @@ p.lead{color:var(--sub);font-size:14px;margin:0 0 16px}
 .sum{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin-top:12px;font-size:15px;border-top:1px solid var(--line);padding-top:12px}
 .sum span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}
 .ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px;font-size:14px}
-.ctl input[type=date],.ctl input[type=number]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:0}
+.ctl input[type=number]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:0}
 .ctl input[type=number]{width:92px}
 button.q{font:inherit;font-size:14px;color:var(--acc);background:var(--accbg);border:0;border-radius:999px;padding:6px 12px}
+button.q:disabled{opacity:.35}
+.nav{justify-content:space-between}
+.nav b{font-variant-numeric:tabular-nums}
 .hint{color:var(--sub);font-size:13px;margin:4px 0 8px}
 ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -48,34 +51,37 @@ li.friend .a{color:var(--acc)}
 li:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 #empty{color:var(--sub);text-align:center;padding:16px;font-size:14px}
 #err{color:var(--red);font-size:14px;margin-top:8px}
+#msg{color:var(--acc);font-size:14px;margin-top:8px}
 </style>
 </head>
 <body>
 <main>
 <h1>食費チェッカー</h1>
-<p class="lead">銀行の明細CSVを選ぶと、食費を自動で計算します。ファイルはこの端末の中だけで処理され、外には送られません。</p>
-<label class="pick"><b>明細のCSVを選ぶ</b><br><span style="font-size:13px;color:var(--sub)">タップして「ファイル」から選びます</span>
-<input type="file" id="f" accept=".csv,text/csv"></label>
-<div id="err"></div>
+<p class="lead">銀行の明細CSVを選ぶと、25日〜翌月24日を1か月として食費を自動で計算します。CSVは何度でも追加でき、重複した明細は自動で除外されます。明細も「入れる・外す」の設定もこの端末の中だけに保存され、外には送られません。</p>
+<label class="pick"><b>明細のCSVを選ぶ(追加もここから)</b><br><span style="font-size:13px;color:var(--sub)">タップして「ファイル」から選びます。複数まとめて選べます</span>
+<input type="file" id="f" accept=".csv,text/csv" multiple></label>
+<div id="err"></div><div id="msg"></div>
 <div id="app" hidden>
 <div class="hero">
 <div class="lbl" id="range"></div>
 <div class="big" id="total">0円</div>
 <div class="sum" id="sum"></div>
 </div>
-<div class="ctl">
-<input type="date" id="from" aria-label="開始日"><span>〜</span><input type="date" id="to" aria-label="終了日">
-<button class="q" id="all">全期間</button><button class="q" id="month">最新の月</button>
+<div class="ctl nav">
+<button class="q" id="prev">◀ 前の月</button><b id="plabel"></b><button class="q" id="next">次の月 ▶</button>
 </div>
+<div class="hint" id="note"></div>
 <div class="ctl">ことらの出金のうち <input type="number" id="th" value="10000" step="1000" min="0" inputmode="numeric"> 円以上は資金の移動として外す</div>
 <p class="hint">行をタップすると、食費に入れる・外すを切り替えられます。</p>
 <ul id="list"></ul>
 <div id="empty" hidden>この期間の明細はありません。</div>
+<p style="text-align:center;margin:20px 0 0"><button class="q" id="wipe">保存データを消す</button></p>
 </div>
 </main>
 <script>
 (function(){
-var rows=[],ov={};
+var KEY='shokuhi-checker:v2';
+var rows=[],ov={},cur=0,armed=false,armT=null;
 var $=function(i){return document.getElementById(i)};
 var yen=function(n){return n.toLocaleString('ja-JP')+'円'};
 function esc(s){return s.replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
@@ -92,21 +98,52 @@ function decode(buf){
 try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){}
 return new TextDecoder('shift_jis').decode(buf)}
 function num(s){s=(s||'').replace(/[,\s]/g,'');return s?parseInt(s,10)||0:0}
-function load(text){
+
+/* ---- 期間(25日〜翌月24日) ---- */
+function pad(n){return n<10?'0'+n:''+n}
+function normDate(s){var m=/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/.exec((s||'').trim());return m?m[1]+'/'+pad(+m[2])+'/'+pad(+m[3]):''}
+function ymd(d){var p=d.split('/');return[+p[0],+p[1],+p[2]]}
+function utc(d){var p=ymd(d);return Date.UTC(p[0],p[1]-1,p[2])/864e5}
+function pidx(d){var p=ymd(d),i=p[0]*12+p[1]-1;return p[2]<25?i-1:i}
+function pstart(i){return Math.floor(i/12)+'/'+pad(i%12+1)+'/25'}
+function pend(i){i++;return Math.floor(i/12)+'/'+pad(i%12+1)+'/24'}
+/* 開いたときに表示する期間: データが期間の終わり(24日)の近くまである、いちばん新しい期間。なければデータ末尾の期間 */
+function defPeriod(){
+var a=rows[0].date,b=rows[rows.length-1].date,lo=pidx(a),hi=pidx(b);
+for(var p=hi;p>=lo;p--){if(utc(b)>=utc(pend(p))-6&&utc(pend(p))>=utc(a))return p}
+return hi}
+
+/* ---- 保存 ---- */
+function save(){try{localStorage.setItem(KEY,JSON.stringify({rows:rows,ov:ov,th:$('th').value}))}catch(e){}}
+function restore(){try{
+var s=JSON.parse(localStorage.getItem(KEY)||'null');
+if(s&&Array.isArray(s.rows)){
+rows=s.rows.filter(function(x){return x&&x.id&&/^\d{4}\/\d{2}\/\d{2}$/.test(x.date)});
+ov=s.ov||{};
+if(s.th)$('th').value=s.th}}catch(e){}}
+function sortRows(){rows.sort(function(x,y){return x.date<y.date?-1:x.date>y.date?1:0})}
+
+/* ---- CSV読み込み(同じ日付・内容・金額の明細は、何件目かまで含めて同一とみなす) ---- */
+function parseRows(text){
 var t=parseCSV(text.replace(/^\uFEFF/,'')),h=t[0]||[];
 var iD=h.indexOf('日付'),iN=h.indexOf('内容');
 var iO=h.findIndex(function(x){return x.indexOf('出金')==0}),iI=h.findIndex(function(x){return x.indexOf('入金')==0});
-if(iD<0||iN<0||iO<0||iI<0){$('err').textContent='この形式の明細は読み取れませんでした。日付・内容・出金金額・入金金額の列があるCSVを選んでください。';return}
-$('err').textContent='';
-rows=t.slice(1).map(function(r,i){
+if(iD<0||iN<0||iO<0||iI<0)return null;
+var cnt={},out=[];
+t.slice(1).forEach(function(r){
+var date=normDate(r[iD]);
 var name=(r[iN]||'').replace(/（[0-9]+）/g,'').replace(/\([0-9]+\)/g,'').trim();
-return{i:i,date:r[iD],name:name,out:num(r[iO]),inn:num(r[iI])}}).filter(function(x){return x.date&&(x.out||x.inn)});
-ov={};
-var ds=rows.map(function(x){return x.date}).sort();
-setRange(ds[0],ds[ds.length-1]);
-$('app').hidden=false;render()}
-function iso(d){return d.replace(/\//g,'-')}
-function setRange(a,b){$('from').value=iso(a);$('to').value=iso(b)}
+var o=num(r[iO]),n=num(r[iI]);
+if(!date||!(o||n))return;
+var key=date+'|'+name+'|'+o+'|'+n,k=cnt[key]||0;cnt[key]=k+1;
+out.push({id:key+'#'+k,date:date,name:name,out:o,inn:n})});
+return out}
+function readFile(f){return new Promise(function(res){
+var r=new FileReader();
+r.onload=function(){try{res(decode(r.result))}catch(e){res(null)}};
+r.onerror=function(){res(null)};
+r.readAsArrayBuffer(f)})}
+
 function kind(x){
 var d=x.name;
 if(d.indexOf('デビット')==0)return'spend';
@@ -117,34 +154,59 @@ return x.out>=(parseInt($('th').value,10)||0)?'skip':'spend'}
 return'skip'}
 function final(x){
 var k=kind(x);
-if(ov[x.i]){return k=='skip'?(x.inn?'friend':'spend'):'skip'}
+if(ov[x.id]){return k=='skip'?(x.inn?'friend':'spend'):'skip'}
 return k}
 function render(){
-var a=$('from').value.replace(/-/g,'/'),b=$('to').value.replace(/-/g,'/');
-var list=rows.filter(function(x){return x.date>=a&&x.date<=b});
+if(!rows.length){$('app').hidden=true;return}
+$('app').hidden=false;
+var mn=rows[0].date,mx=rows[rows.length-1].date,lo=pidx(mn),hi=pidx(mx);
+if(cur<lo)cur=lo;if(cur>hi)cur=hi;
+var a=pstart(cur),b=pend(cur);
+var list=rows.filter(function(x){return pidx(x.date)==cur});
 var sp=0,fr=0,deb=0,atm=0,ko=0;
 list.forEach(function(x){var k=final(x);
 if(k=='spend'){sp+=x.out;if(x.name.indexOf('デビット')==0)deb+=x.out;else if(x.name.indexOf('ことら')==0)ko+=x.out;else atm+=x.out}
 else if(k=='friend')fr+=x.inn});
 $('range').textContent=a+' 〜 '+b+' の食費';
+$('plabel').textContent=a.slice(5)+' 〜 '+b.slice(5);
+$('prev').disabled=cur<=lo;$('next').disabled=cur>=hi;
+$('note').textContent=(utc(mn)>utc(a)+3||utc(mx)<utc(b)-3)?'※取り込み済みの明細は '+(mn>a?mn:a)+' 〜 '+(mx<b?mx:b)+' の分だけです。足りない分のCSVも選ぶと追加できます。':'';
 $('total').textContent=yen(sp-fr);
 $('sum').innerHTML='<span>デビット</span><span>'+yen(deb)+'</span><span>ATM・その他の出金</span><span>'+yen(atm)+'</span><span>ことら送金の出金</span><span>'+yen(ko)+'</span><span>友人から受け取り(引く)</span><span>−'+yen(fr)+'</span>';
 $('empty').hidden=list.length>0;
 $('list').innerHTML=list.map(function(x){var k=final(x);
 var amt=x.out?'−'+x.out.toLocaleString('ja-JP'):'+'+x.inn.toLocaleString('ja-JP');
 var tag=k=='spend'?'食費':k=='friend'?'友人から':'対象外';
-return'<li role="button" tabindex="0" class="'+k+'" data-i="'+x.i+'"><span class="d">'+esc(x.date)+'</span><span class="n"><span class="t">'+tag+'</span>'+esc(x.name)+'</span><span class="a">'+amt+'円</span></li>'}).join('')}
+return'<li role="button" tabindex="0" class="'+k+'" data-i="'+esc(x.id)+'"><span class="d">'+esc(x.date)+'</span><span class="n"><span class="t">'+tag+'</span>'+esc(x.name)+'</span><span class="a">'+amt+'円</span></li>'}).join('')}
+
 $('f').addEventListener('change',function(e){
-var f=e.target.files[0];if(!f)return;
-var r=new FileReader();
-r.onload=function(){try{load(decode(r.result))}catch(er){$('err').textContent='ファイルを読み込めませんでした。'}};
-r.readAsArrayBuffer(f)});
-['from','to','th'].forEach(function(id){$(id).addEventListener('input',render)});
-$('all').addEventListener('click',function(){var ds=rows.map(function(x){return x.date}).sort();setRange(ds[0],ds[ds.length-1]);render()});
-$('month').addEventListener('click',function(){var ds=rows.map(function(x){return x.date}).sort(),m=ds[ds.length-1].slice(0,7);setRange(m+'/01',m+'/31');render()});
-function tog(el){var li=el.closest('li');if(!li)return;var i=li.getAttribute('data-i');ov[i]=!ov[i];render()}
+var files=Array.prototype.slice.call(e.target.files||[]);e.target.value='';
+if(!files.length)return;
+Promise.all(files.map(readFile)).then(function(texts){
+var add=0,dup=0,bad=[],have={};
+rows.forEach(function(x){have[x.id]=1});
+texts.forEach(function(t,k){
+var res=null;try{res=t==null?null:parseRows(t)}catch(er){}
+if(!res){bad.push(files[k].name);return}
+res.forEach(function(x){if(have[x.id])dup++;else{have[x.id]=1;rows.push(x);add++}})});
+sortRows();
+$('err').textContent=bad.length?'読み取れなかったファイル: '+bad.join('、')+'(日付・内容・出金金額・入金金額の列があるCSVを選んでください)':'';
+$('msg').textContent=bad.length==files.length?'':(add?add+'件の明細を追加しました。':'新しい明細はありませんでした。')+(dup?'(すでに取り込み済みの'+dup+'件は重複のため除外)':'');
+if(rows.length){cur=defPeriod();save()}
+render()})});
+$('th').addEventListener('input',function(){render();save()});
+$('prev').addEventListener('click',function(){cur--;render()});
+$('next').addEventListener('click',function(){cur++;render()});
+function disarm(){armed=false;clearTimeout(armT);$('wipe').textContent='保存データを消す'}
+$('wipe').addEventListener('click',function(){
+if(!armed){armed=true;$('wipe').textContent='もう一度タップすると全部消えます';armT=setTimeout(disarm,4000);return}
+disarm();rows=[];ov={};save();$('msg').textContent='';$('err').textContent='';render()});
+function tog(el){var li=el.closest('li');if(!li)return;var i=li.getAttribute('data-i');if(ov[i])delete ov[i];else ov[i]=true;save();render()}
 $('list').addEventListener('click',function(e){tog(e.target)});
 $('list').addEventListener('keydown',function(e){if(e.key=='Enter'||e.key==' '){e.preventDefault();tog(e.target)}});
+restore();
+if(rows.length){sortRows();cur=defPeriod()}
+render();
 })();
 </script>
 </body>
